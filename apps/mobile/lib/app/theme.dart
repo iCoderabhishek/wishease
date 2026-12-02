@@ -58,6 +58,16 @@ abstract final class AppImages {
   static const giftsStack = '$_dir/gifts_stack.png';
 }
 
+/// Store marks. Flipkart and Amazon from Simple Icons (CC0), Myntra and
+/// Meesho from Wikimedia Commons. Trademarks of their owners.
+abstract final class StoreLogos {
+  static const _dir = 'assets/brands';
+  static const flipkart = '$_dir/flipkart.svg';
+  static const amazon = '$_dir/amazon.svg';
+  static const myntra = '$_dir/myntra.png';
+  static const meesho = '$_dir/meesho.png';
+}
+
 abstract final class AppFonts {
   static const sans = 'Poppins';
   static const script = 'GreatVibes';

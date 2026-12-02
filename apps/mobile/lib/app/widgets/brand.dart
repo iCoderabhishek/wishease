@@ -19,32 +19,3 @@ class PaperBackground extends StatelessWidget {
     );
   }
 }
-
-/// The gold bow-and-star logo on its dark tile.
-class BrandMark extends StatelessWidget {
-  const BrandMark({super.key, this.size = 32});
-
-  final double size;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: size,
-      height: size,
-      clipBehavior: Clip.antiAlias,
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(size * 0.3),
-        border: Border.all(color: AppColors.gold.withValues(alpha: 0.35)),
-      ),
-      // The mark sits small in the middle of the source image, so zoom in.
-      child: Transform.scale(
-        scale: 1.9,
-        child: Image.asset(
-          AppImages.logo,
-          fit: BoxFit.cover,
-          filterQuality: FilterQuality.medium,
-        ),
-      ),
-    );
-  }
-}

@@ -15,7 +15,7 @@ class OnboardingSlide {
     this.isDark = false,
   });
 
-  /// Small letter-spaced line under [body].
+  /// Small letter-spaced label under [body], followed by the store logos.
   final String? footnote;
 
   /// Handwritten headline shown above [title], written out by a pen. Only
@@ -44,7 +44,7 @@ const onboardingSlides = <OnboardingSlide>[
     scriptTitle: 'Make a wish',
     title: 'One wishlist for every store',
     body: 'Save what you love from any shopping app, all in one place.',
-    footnote: 'Flipkart · Amazon · Myntra · Meesho',
+    footnote: 'Works with',
     backdrop: AppImages.heroGift,
     illustrationLabel: 'A gift wrapped in kraft paper and a red silk ribbon',
   ),

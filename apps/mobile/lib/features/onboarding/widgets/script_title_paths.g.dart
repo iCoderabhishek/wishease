@@ -5,7 +5,8 @@
 const scriptTitleText = 'Make a wish';
 
 /// Size of the title's ink box, in em/100 units.
-const scriptTitleSize = (width: 437.7, height: 97.3);
+const scriptTitleWidth = 437.7;
+const scriptTitleHeight = 97.3;
 
 /// Glyph outlines as opcodes: 0 move(x, y), 1 line(x, y),
 /// 2 quad(cx, cy, x, y), 3 cubic(c1x, c1y, c2x, c2y, x, y), 4 close.

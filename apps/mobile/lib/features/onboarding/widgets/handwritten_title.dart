@@ -5,31 +5,67 @@ import 'package:material_ui/material_ui.dart';
 
 import 'script_title_paths.g.dart';
 
-/// "Make a wish", written out by a pen.
+/// Gold ink for "Make a wish" on dark backgrounds.
+const goldInk = [Color(0xFFF6DCA8), Color(0xFFD9B47A), Color(0xFFB0824A)];
+
+/// Width over height of the "Make a wish" ink.
+const scriptTitleAspectRatio = scriptTitleWidth / scriptTitleHeight;
+
+/// "Make a wish" in ink, driven from outside.
 ///
-/// The letters are the GreatVibes outlines. A pen follows each letter's
-/// centre line (see `tool/script_title/generate.py`) and reveals the ink
-/// under it, with a short lift between strokes and the i dotted last.
+/// [write] goes from 0 (blank) to 1 (fully written). A pen follows each
+/// letter's centre line (see `tool/script_title/generate.py`) and reveals
+/// the GreatVibes outline under it. [shine], when given, sweeps a band of
+/// light across the finished letters as it goes from 0 to 1.
+///
+/// Fills the width it's given and sizes its height to match.
+class ScriptInk extends StatelessWidget {
+  const ScriptInk({
+    super.key,
+    required this.write,
+    required this.colors,
+    this.shine,
+  });
+
+  final Animation<double> write;
+  final Animation<double>? shine;
+  final List<Color> colors;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      label: scriptTitleText,
+      header: true,
+      child: ExcludeSemantics(
+        child: AspectRatio(
+          aspectRatio: scriptTitleAspectRatio,
+          child: CustomPaint(
+            painter: _InkPainter(write: write, shine: shine, colors: colors),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// "Make a wish" that writes itself each time [play] turns true.
 class HandwrittenTitle extends StatefulWidget {
   const HandwrittenTitle({
     super.key,
-    required this.fontSize,
+    required this.width,
     required this.colors,
     this.play = true,
-    this.delay = const Duration(milliseconds: 450),
+    this.written = false,
   });
 
-  /// Size as if this were a [Text] in the script font.
-  final double fontSize;
-
-  /// Ink colours, left to right.
+  final double width;
   final List<Color> colors;
 
-  /// Writes the title each time this turns true. Holds still otherwise.
+  /// Writes the title each time this turns true.
   final bool play;
 
-  /// Wait before the pen starts, so the page has settled.
-  final Duration delay;
+  /// Starts fully written, instead of writing on first show.
+  final bool written;
 
   @override
   State<HandwrittenTitle> createState() => _HandwrittenTitleState();
@@ -39,133 +75,165 @@ class _HandwrittenTitleState extends State<HandwrittenTitle>
     with SingleTickerProviderStateMixin {
   late final _controller = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 2600),
+    duration: const Duration(milliseconds: 2400),
+    value: widget.written ? 1 : 0,
+  );
+  late final _write = CurvedAnimation(
+    parent: _controller,
+    curve: Curves.easeInOutSine,
   );
   bool _started = false;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (!_started) {
-      _started = true;
-      if (widget.play) _write();
-    }
+    if (_started) return;
+    _started = true;
+    if (widget.play && !widget.written) _start();
   }
 
   @override
   void didUpdateWidget(HandwrittenTitle oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.play && !oldWidget.play) _write();
+    if (widget.play && !oldWidget.play) _start();
   }
 
-  Future<void> _write() async {
+  void _start() {
     if (MediaQuery.disableAnimationsOf(context)) {
       _controller.value = 1;
-      return;
+    } else {
+      _controller.forward(from: 0);
     }
-    _controller.value = 0;
-    await Future<void>.delayed(widget.delay);
-    if (!mounted || !widget.play) return;
-    _controller.forward(from: 0);
   }
 
   @override
   void dispose() {
+    _write.dispose();
     _controller.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final scale = widget.fontSize / 100;
-    return Semantics(
-      label: scriptTitleText,
-      header: true,
-      child: ExcludeSemantics(
-        child: CustomPaint(
-          size: Size(
-            scriptTitleSize.width * scale,
-            scriptTitleSize.height * scale,
-          ),
-          painter: _InkPainter(
-            progress: CurvedAnimation(
-              parent: _controller,
-              curve: Curves.easeInOutSine,
-            ),
-            colors: widget.colors,
-          ),
-        ),
-      ),
+    return SizedBox(
+      width: widget.width,
+      child: ScriptInk(write: _write, colors: widget.colors),
     );
   }
 }
 
 class _InkPainter extends CustomPainter {
-  _InkPainter({required this.progress, required this.colors})
-    : super(repaint: progress);
+  _InkPainter({required this.write, required this.shine, required this.colors})
+    : super(repaint: Listenable.merge([write, ?shine]));
 
-  final Animation<double> progress;
+  final Animation<double> write;
+  final Animation<double>? shine;
   final List<Color> colors;
 
   static final _outline = _buildOutline();
   static final _pen = _PenPath.build();
 
-  /// Extra pen radius over the ink's half-width, in em/100 units, so
-  /// anti-aliased edges are fully revealed.
-  static const _margin = 1.4;
+  /// The pen is wider than the ink, so anti-aliased edges and the thick
+  /// parts of each stroke are fully revealed as it passes.
+  static const _penScale = 1.35;
+  static const _penMargin = 1.6;
+
+  /// Over the last part of the writing, any ink the pen missed (stroke
+  /// tips, joins) fades in, so the title settles instead of snapping.
+  static const _settleFrom = 0.78;
+
+  static const _bounds = Rect.fromLTWH(
+    0,
+    0,
+    scriptTitleWidth,
+    scriptTitleHeight,
+  );
 
   @override
   void paint(Canvas canvas, Size size) {
-    final t = progress.value;
+    final t = write.value;
     if (t <= 0) return;
 
-    final s = size.width / scriptTitleSize.width;
     canvas.save();
-    canvas.scale(s);
+    canvas.scale(size.width / scriptTitleWidth);
 
-    final bounds =
-        Offset.zero & Size(scriptTitleSize.width, scriptTitleSize.height);
     final ink = Paint()
       ..shader = ui.Gradient.linear(
-        bounds.topLeft,
-        bounds.bottomRight,
+        _bounds.topLeft,
+        _bounds.bottomRight,
         colors,
         colors.length == 1
             ? null
             : List.generate(colors.length, (i) => i / (colors.length - 1)),
       );
 
-    if (t >= 1) {
-      canvas.drawPath(_outline, ink);
+    Offset? tip;
+    if (t < 1) {
+      // Pen marks as a mask, then only the ink under them.
+      canvas.saveLayer(_bounds.inflate(10), Paint());
+      tip = _pen.paintUpTo(canvas, t * _pen.length, _penScale, _penMargin);
+      canvas.drawPath(
+        _outline,
+        Paint()
+          ..shader = ink.shader
+          ..blendMode = BlendMode.srcIn,
+      );
       canvas.restore();
-      return;
+
+      final settle = ((t - _settleFrom) / (1 - _settleFrom)).clamp(0.0, 1.0);
+      if (settle > 0) {
+        final a = Curves.easeIn.transform(settle);
+        canvas.saveLayer(
+          _bounds.inflate(10),
+          Paint()..color = Color.fromRGBO(0, 0, 0, a),
+        );
+        canvas.drawPath(_outline, ink);
+        canvas.restore();
+      }
+    } else {
+      canvas.drawPath(_outline, ink);
     }
 
-    // Lay down the pen's path as a mask, then keep only the ink under it.
-    canvas.saveLayer(bounds.inflate(8), Paint());
-    final tip = _pen.paintUpTo(canvas, t * _pen.length, _margin);
-    canvas.drawPath(_outline, ink..blendMode = BlendMode.srcIn);
-    canvas.restore();
-
-    // Wet-ink glint at the pen tip.
+    // Soft wet-ink glow at the pen tip. Fades out before the end.
     if (tip != null) {
-      final glow = math.sin(t * math.pi).clamp(0.0, 1.0);
-      canvas.drawCircle(
-        tip,
-        7,
+      final glow = (1 - t / 0.9).clamp(0.0, 1.0) * math.min(1, t * 8);
+      if (glow > 0) {
+        canvas.drawCircle(
+          tip,
+          6,
+          Paint()
+            ..shader = ui.Gradient.radial(tip, 6, [
+              colors.first.withValues(alpha: 0.45 * glow),
+              colors.first.withValues(alpha: 0),
+            ]),
+        );
+      }
+    }
+
+    final s = shine?.value ?? 0;
+    if (s > 0 && s < 1) {
+      // A diagonal band of light, clipped to the letters.
+      const band = 70.0;
+      final x = ui.lerpDouble(-band, _bounds.width + band, s)!;
+      canvas.drawPath(
+        _outline,
         Paint()
-          ..shader = ui.Gradient.radial(tip, 7, [
-            colors.first.withValues(alpha: 0.55 * glow),
-            colors.first.withValues(alpha: 0),
-          ]),
+          ..blendMode = BlendMode.plus
+          ..shader = ui.Gradient.linear(
+            Offset(x - band / 2, 0),
+            Offset(x + band / 2, _bounds.height * 0.4),
+            const [Color(0x00FFFFFF), Color(0x8CFFF4DD), Color(0x00FFFFFF)],
+            const [0, 0.5, 1],
+          ),
       );
     }
+
     canvas.restore();
   }
 
   @override
   bool shouldRepaint(_InkPainter old) =>
-      old.progress != progress || old.colors != colors;
+      old.write != write || old.shine != shine || old.colors != colors;
 
   static Path _buildOutline() {
     final path = Path()..fillType = PathFillType.nonZero;
@@ -207,10 +275,10 @@ class _PenPath {
   _PenPath(this._segments, this.length);
 
   /// Pause for a pen lift, in em/100 units of writing.
-  static const _lift = 10.0;
+  static const _lift = 8.0;
 
   /// Time spent on a dot, in em/100 units of writing.
-  static const _dot = 8.0;
+  static const _dot = 10.0;
 
   final List<_Segment> _segments;
   final double length;
@@ -239,8 +307,13 @@ class _PenPath {
 
   /// Paints the pen's mark up to [distance]. Returns the pen tip, or null
   /// while the pen is lifted.
-  Offset? paintUpTo(Canvas canvas, double distance, double margin) {
-    final paint = Paint()
+  Offset? paintUpTo(
+    Canvas canvas,
+    double distance,
+    double scale,
+    double margin,
+  ) {
+    final line = Paint()
       ..color = const Color(0xFFFFFFFF)
       ..strokeCap = StrokeCap.round
       ..style = PaintingStyle.stroke;
@@ -252,13 +325,16 @@ class _PenPath {
           ? 1.0
           : ((distance - seg.start) / (seg.end - seg.start)).clamp(0.0, 1.0);
       final end = Offset.lerp(seg.a, seg.b, f)!;
-      final r = ui.lerpDouble(seg.ra, seg.rb, f)! + margin;
       if (seg.a == seg.b) {
-        // A dot grows as the pen presses down.
-        canvas.drawCircle(seg.a, r * f, dab);
+        // A dot swells as the pen presses down.
+        canvas.drawCircle(
+          seg.a,
+          (seg.ra * scale + margin) * Curves.easeOut.transform(f),
+          dab,
+        );
       } else {
-        paint.strokeWidth = 2 * math.max(seg.ra + margin, r);
-        canvas.drawLine(seg.a, end, paint);
+        line.strokeWidth = 2 * (math.max(seg.ra, seg.rb) * scale + margin);
+        canvas.drawLine(seg.a, end, line);
       }
       tip = f < 1 ? end : null;
     }

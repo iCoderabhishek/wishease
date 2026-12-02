@@ -1,13 +1,15 @@
+import 'dart:math' as math;
+
 import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:hugeicons/hugeicons.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../app/constants.dart';
 import '../../app/theme.dart';
 import '../../app/widgets/brand.dart';
 import 'onboarding_slides.dart';
 import 'widgets/handwritten_title.dart';
+import 'widgets/intro_splash.dart';
 import 'widgets/onboarding_illustrations.dart';
 
 /// Text colour on the dark slide: warm off-white, like the paper.
@@ -21,41 +23,93 @@ class OnboardingScreen extends StatefulWidget {
     required this.onContinueWithGoogle,
     required this.onContinueWithPhone,
     this.slides = onboardingSlides,
+    this.playIntro = true,
   });
 
   final VoidCallback onContinueWithGoogle;
   final VoidCallback onContinueWithPhone;
   final List<OnboardingSlide> slides;
 
+  /// Opens with "Make a wish" written full-screen before the first slide.
+  final bool playIntro;
+
   @override
   State<OnboardingScreen> createState() => _OnboardingScreenState();
 }
 
-class _OnboardingScreenState extends State<OnboardingScreen> {
+class _OnboardingScreenState extends State<OnboardingScreen>
+    with SingleTickerProviderStateMixin {
   static const _pageDuration = Duration(milliseconds: 450);
   static const _pageCurve = Curves.easeOutCubic;
 
   final _controller = PageController();
   int _index = 0;
 
+  late final _intro = AnimationController(
+    vsync: this,
+    duration: IntroTimeline.duration,
+  );
+  late bool _introDone = !widget.playIntro;
+
+  // Where the first slide's title sits, so the intro can land on it.
+  final _stackKey = GlobalKey();
+  final _titleKey = GlobalKey();
+  Rect? _titleRect;
+
   int get _lastIndex => widget.slides.length - 1;
   bool get _isLast => _index == _lastIndex;
+
+  @override
+  void initState() {
+    super.initState();
+    _intro.addStatusListener((status) {
+      if (status == AnimationStatus.completed && mounted) {
+        setState(() => _introDone = true);
+      }
+    });
+  }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     // Decode the photos now, so they don't pop in mid-swipe.
-    for (final asset in [
-      AppImages.paper,
-      AppImages.logo,
-      ...onboardingPhotos,
-    ]) {
+    for (final asset in [AppImages.paper, ...onboardingPhotos]) {
       precacheImage(AssetImage(asset), context);
+    }
+    if (!_introDone && !_intro.isAnimating) {
+      if (MediaQuery.disableAnimationsOf(context)) {
+        _introDone = true;
+      } else {
+        _intro.forward();
+        WidgetsBinding.instance.addPostFrameCallback(_measureTitle);
+      }
+    }
+  }
+
+  void _measureTitle(Duration _) {
+    if (!mounted || _introDone) return;
+    final title = _titleKey.currentContext?.findRenderObject() as RenderBox?;
+    final stack = _stackKey.currentContext?.findRenderObject() as RenderBox?;
+    if (title == null || stack == null || !title.hasSize) {
+      WidgetsBinding.instance.addPostFrameCallback(_measureTitle);
+      return;
+    }
+    final rect = MatrixUtils.transformRect(
+      title.getTransformTo(stack),
+      Offset.zero & title.size,
+    );
+    if (rect != _titleRect) setState(() => _titleRect = rect);
+  }
+
+  void _skipIntro() {
+    if (_intro.value < IntroTimeline.skipTo) {
+      _intro.forward(from: IntroTimeline.skipTo);
     }
   }
 
   @override
   void dispose() {
+    _intro.dispose();
     _controller.dispose();
     super.dispose();
   }
@@ -93,15 +147,19 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
       },
       child: Scaffold(
         body: AnimatedBuilder(
-          animation: _controller,
+          animation: Listenable.merge([_controller, _intro]),
           builder: (context, _) {
             final dark = _darkness();
+            final t = _introDone ? 1.0 : _intro.value;
+            final curtain = IntroTimeline.curtain.transform(t);
+            final reveal = IntroTimeline.reveal.transform(t);
             final fg = Color.lerp(AppColors.ink, _cream, dark)!;
             return AnnotatedRegion<SystemUiOverlayStyle>(
-              value: dark > 0.5
+              value: dark > 0.5 || !_introDone
                   ? SystemUiOverlayStyle.light
                   : SystemUiOverlayStyle.dark,
               child: Stack(
+                key: _stackKey,
                 children: [
                   const Positioned.fill(child: PaperBackground()),
                   Positioned.fill(
@@ -120,37 +178,58 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                         asset: slide.backdrop!,
                         // How far this slide is from the centre, -1 to 1.
                         offset: (i - _page()).clamp(-1.0, 1.0),
+                        // Settles in from a closer crop as the intro lifts.
+                        zoom: 1 + 0.14 * (1 - curtain),
                       ),
                   SafeArea(
-                    child: Column(
-                      children: [
-                        _TopBar(
-                          foreground: fg,
-                          showSkip: !_isLast,
-                          onSkip: () => _goTo(_lastIndex),
-                        ),
-                        Expanded(
-                          child: PageView.builder(
-                            controller: _controller,
-                            itemCount: widget.slides.length,
-                            onPageChanged: (i) => setState(() => _index = i),
-                            itemBuilder: (context, i) => _SlidePage(
-                              slide: widget.slides[i],
-                              active: i == _index,
+                    child: Opacity(
+                      opacity: reveal,
+                      child: Transform.translate(
+                        offset: Offset(0, 24 * (1 - reveal)),
+                        child: Column(
+                          children: [
+                            _TopBar(
+                              foreground: fg,
+                              showSkip: !_isLast,
+                              onSkip: () => _goTo(_lastIndex),
                             ),
-                          ),
+                            Expanded(
+                              child: PageView.builder(
+                                controller: _controller,
+                                itemCount: widget.slides.length,
+                                onPageChanged: (i) =>
+                                    setState(() => _index = i),
+                                itemBuilder: (context, i) => _SlidePage(
+                                  slide: widget.slides[i],
+                                  active: i == _index,
+                                  titleKey: i == 0 ? _titleKey : null,
+                                  // The intro has just written it.
+                                  titleWritten: widget.playIntro,
+                                  titleVisible: _introDone,
+                                ),
+                              ),
+                            ),
+                            _BottomControls(
+                              count: widget.slides.length,
+                              index: _index,
+                              darkness: dark,
+                              onNext: () => _goTo(_index + 1),
+                              onContinueWithGoogle: widget.onContinueWithGoogle,
+                              onContinueWithPhone: widget.onContinueWithPhone,
+                            ),
+                          ],
                         ),
-                        _BottomControls(
-                          count: widget.slides.length,
-                          index: _index,
-                          darkness: dark,
-                          onNext: () => _goTo(_index + 1),
-                          onContinueWithGoogle: widget.onContinueWithGoogle,
-                          onContinueWithPhone: widget.onContinueWithPhone,
-                        ),
-                      ],
+                      ),
                     ),
                   ),
+                  if (!_introDone)
+                    Positioned.fill(
+                      child: IntroSplash(
+                        progress: _intro,
+                        target: _titleRect,
+                        onSkip: _skipIntro,
+                      ),
+                    ),
                 ],
               ),
             );
@@ -176,46 +255,32 @@ class _TopBar extends StatelessWidget {
   Widget build(BuildContext context) {
     return Padding(
       padding: const EdgeInsets.fromLTRB(24, 8, 12, 0),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: 48),
-        child: Row(
-          children: [
-            const BrandMark(),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Text(
-                appName,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: foreground,
-                  fontSize: 17,
-                  fontWeight: FontWeight.w600,
-                  letterSpacing: 0.2,
-                ),
-              ),
-            ),
-            AnimatedOpacity(
-              opacity: showSkip ? 1 : 0,
-              duration: const Duration(milliseconds: 200),
-              child: IgnorePointer(
-                ignoring: !showSkip,
-                child: TextButton(
-                  onPressed: onSkip,
-                  style: TextButton.styleFrom(
-                    foregroundColor: foreground.withValues(alpha: 0.8),
-                    minimumSize: const Size(64, 44),
-                    textStyle: const TextStyle(
-                      fontFamily: AppFonts.sans,
-                      fontSize: 14,
-                      fontWeight: FontWeight.w500,
-                    ),
+      child: SizedBox(
+        height: 48,
+        child: Align(
+          alignment: Alignment.centerRight,
+          child: AnimatedOpacity(
+            opacity: showSkip ? 1 : 0,
+            duration: const Duration(milliseconds: 200),
+            child: IgnorePointer(
+              ignoring: !showSkip,
+              child: TextButton(
+                onPressed: onSkip,
+                style: TextButton.styleFrom(
+                  foregroundColor: foreground.withValues(alpha: 0.75),
+                  minimumSize: const Size(64, 44),
+                  shape: const StadiumBorder(),
+                  textStyle: const TextStyle(
+                    fontFamily: AppFonts.sans,
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w500,
+                    letterSpacing: 1.8,
                   ),
-                  child: const Text('Skip'),
                 ),
+                child: const Text('SKIP'),
               ),
             ),
-          ],
+          ),
         ),
       ),
     );
@@ -223,12 +288,27 @@ class _TopBar extends StatelessWidget {
 }
 
 class _SlidePage extends StatelessWidget {
-  const _SlidePage({required this.slide, required this.active});
+  const _SlidePage({
+    required this.slide,
+    required this.active,
+    this.titleKey,
+    this.titleWritten = false,
+    this.titleVisible = true,
+  });
 
   final OnboardingSlide slide;
 
   /// Whether this is the slide on screen. The handwriting plays when it is.
   final bool active;
+
+  /// Lets the intro find the handwritten title, to land on it.
+  final Key? titleKey;
+
+  /// Shows the handwritten title already written the first time.
+  final bool titleWritten;
+
+  /// Hides the handwritten title while the intro is carrying it in.
+  final bool titleVisible;
 
   @override
   Widget build(BuildContext context) {
@@ -276,16 +356,17 @@ class _SlidePage extends StatelessWidget {
                       child: FittedBox(
                         fit: BoxFit.scaleDown,
                         alignment: Alignment.centerLeft,
-                        child: HandwrittenTitle(
-                          fontSize: 62,
-                          play: active,
-                          colors: slide.isDark
-                              ? const [
-                                  Color(0xFFF3D49B),
-                                  AppColors.gold,
-                                  Color(0xFFB98A4E),
-                                ]
-                              : const [AppColors.ribbon],
+                        child: Opacity(
+                          opacity: titleVisible ? 1 : 0,
+                          child: HandwrittenTitle(
+                            key: titleKey,
+                            width: 286,
+                            play: active,
+                            written: titleWritten,
+                            colors: slide.isDark
+                                ? goldInk
+                                : const [AppColors.ribbon],
+                          ),
                         ),
                       ),
                     ),
@@ -323,33 +404,84 @@ class _SlidePage extends StatelessWidget {
   }
 }
 
-/// A ribbon-thin rule and a letter-spaced line, like the small print on a
-/// gift card.
+/// A ribbon-thin rule, a letter-spaced label, and the stores we save from.
 class _Footnote extends StatelessWidget {
   const _Footnote(this.text, {required this.dark});
 
   final String text;
   final bool dark;
 
+  static const _stores = [
+    ('Flipkart', StoreLogos.flipkart),
+    ('Amazon', StoreLogos.amazon),
+    ('Myntra', StoreLogos.myntra),
+    ('Meesho', StoreLogos.meesho),
+  ];
+
   @override
   Widget build(BuildContext context) {
     final color = dark ? AppColors.gold : AppColors.kraft;
-    return Row(
-      children: [
-        Container(width: 22, height: 1, color: color.withValues(alpha: 0.7)),
-        const SizedBox(width: 10),
-        Flexible(
-          child: Text(
-            text.toUpperCase(),
-            style: TextStyle(
-              color: color.withValues(alpha: 0.85),
-              fontSize: 10.5,
-              fontWeight: FontWeight.w500,
-              letterSpacing: 2.2,
+    return Semantics(
+      label: '$text ${_stores.map((s) => s.$1).join(', ')}',
+      child: ExcludeSemantics(
+        child: Row(
+          children: [
+            Container(
+              width: 22,
+              height: 1,
+              color: color.withValues(alpha: 0.7),
             ),
-          ),
+            const SizedBox(width: 10),
+            Flexible(
+              child: Text(
+                text.toUpperCase(),
+                maxLines: 1,
+                style: TextStyle(
+                  color: color.withValues(alpha: 0.85),
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w500,
+                  letterSpacing: 2.2,
+                ),
+              ),
+            ),
+            const SizedBox(width: 14),
+            for (final (i, (_, asset)) in _stores.indexed) ...[
+              if (i > 0) const SizedBox(width: 8),
+              _StoreLogo(asset),
+            ],
+          ],
         ),
-      ],
+      ),
+    );
+  }
+}
+
+/// A store mark on a small cream disc with a hairline gold rim.
+class _StoreLogo extends StatelessWidget {
+  const _StoreLogo(this.asset);
+
+  final String asset;
+
+  @override
+  Widget build(BuildContext context) {
+    final logo = asset.endsWith('.svg')
+        ? SvgPicture.asset(asset, width: 17, height: 17)
+        : Image.asset(
+            asset,
+            width: 19,
+            height: 19,
+            filterQuality: FilterQuality.medium,
+          );
+    return Container(
+      width: 32,
+      height: 32,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: _cream,
+        shape: BoxShape.circle,
+        border: Border.all(color: AppColors.gold.withValues(alpha: 0.55)),
+      ),
+      child: logo,
     );
   }
 }
@@ -357,9 +489,16 @@ class _Footnote extends StatelessWidget {
 /// Full-bleed photo behind the top of a slide. It slides at half the page's
 /// speed, zooms very slowly, and fades into the background at the bottom.
 class _HeroBackdrop extends StatefulWidget {
-  const _HeroBackdrop({required this.asset, required this.offset});
+  const _HeroBackdrop({
+    required this.asset,
+    required this.offset,
+    this.zoom = 1,
+  });
 
   final String asset;
+
+  /// Extra zoom on top of the slow drift.
+  final double zoom;
 
   /// The slide's distance from the centre of the screen, -1 to 1.
   final double offset;
@@ -422,7 +561,9 @@ class _HeroBackdropState extends State<_HeroBackdrop>
                     animation: _zoom,
                     builder: (context, child) => Transform.scale(
                       scale:
-                          1.04 + 0.06 * Curves.easeInOut.transform(_zoom.value),
+                          widget.zoom *
+                          (1.04 +
+                              0.06 * Curves.easeInOut.transform(_zoom.value)),
                       alignment: const Alignment(0.1, 0),
                       child: child,
                     ),
@@ -507,7 +648,11 @@ class _BottomControls extends StatelessWidget {
                   children: [
                     dots,
                     const Spacer(),
-                    _NextButton(darkness: darkness, onPressed: onNext),
+                    _NextButton(
+                      darkness: darkness,
+                      progress: (index + 1) / count,
+                      onPressed: onNext,
+                    ),
                   ],
                 ),
         ),
@@ -561,53 +706,125 @@ class _PageDots extends StatelessWidget {
   }
 }
 
-class _NextButton extends StatelessWidget {
-  const _NextButton({required this.darkness, required this.onPressed});
+/// A disc with a thin ring around it. The ring fills as the slides go by.
+class _NextButton extends StatefulWidget {
+  const _NextButton({
+    required this.darkness,
+    required this.progress,
+    required this.onPressed,
+  });
 
-  /// Ribbon red on paper, gold on the dark slide.
+  /// Gold on the dark slide, ribbon red on paper.
   final double darkness;
+
+  /// Share of the slides seen so far, 0 to 1.
+  final double progress;
   final VoidCallback onPressed;
 
   @override
+  State<_NextButton> createState() => _NextButtonState();
+}
+
+class _NextButtonState extends State<_NextButton> {
+  bool _pressed = false;
+
+  void _setPressed(bool value) {
+    if (_pressed != value) setState(() => _pressed = value);
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final fill = Color.lerp(AppColors.ribbon, AppColors.gold, darkness)!;
-    final arrow = Color.lerp(_cream, AppColors.night, darkness)!;
+    final d = widget.darkness;
+    final accent = Color.lerp(AppColors.ribbon, AppColors.gold, d)!;
+    final arrow = Color.lerp(_cream, AppColors.night, d)!;
+
     return Semantics(
       button: true,
       label: 'Next',
-      child: Material(
-        color: Colors.transparent,
-        shape: const CircleBorder(),
-        child: Ink(
-          width: 64,
-          height: 64,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            color: fill,
-            boxShadow: [
-              BoxShadow(
-                color: fill.withValues(alpha: 0.28),
-                blurRadius: 14,
-                offset: const Offset(0, 6),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTapDown: (_) => _setPressed(true),
+        onTapUp: (_) => _setPressed(false),
+        onTapCancel: () => _setPressed(false),
+        onTap: () {
+          HapticFeedback.selectionClick();
+          widget.onPressed();
+        },
+        child: SizedBox.square(
+          dimension: 64,
+          child: Stack(
+            alignment: Alignment.center,
+            children: [
+              TweenAnimationBuilder<double>(
+                tween: Tween(end: widget.progress),
+                duration: const Duration(milliseconds: 600),
+                curve: Curves.easeOutCubic,
+                builder: (context, value, _) => CustomPaint(
+                  size: const Size.square(64),
+                  painter: _RingPainter(progress: value, color: accent),
+                ),
+              ),
+              AnimatedScale(
+                scale: _pressed ? 0.88 : 1,
+                duration: const Duration(milliseconds: 160),
+                curve: Curves.easeOut,
+                child: Container(
+                  width: 48,
+                  height: 48,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: accent,
+                  ),
+                  child: Center(
+                    child: HugeIcon(
+                      icon: HugeIcons.strokeRoundedArrowRight01,
+                      color: arrow,
+                      size: 22,
+                      strokeWidth: 1.8,
+                    ),
+                  ),
+                ),
               ),
             ],
-          ),
-          child: InkWell(
-            customBorder: const CircleBorder(),
-            onTap: onPressed,
-            child: Center(
-              child: HugeIcon(
-                icon: HugeIcons.strokeRoundedArrowRight02,
-                color: arrow,
-                size: 26,
-                strokeWidth: 1.8,
-              ),
-            ),
           ),
         ),
       ),
     );
   }
+}
+
+class _RingPainter extends CustomPainter {
+  const _RingPainter({required this.progress, required this.color});
+
+  final double progress;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rect = (Offset.zero & size).deflate(1.5);
+    canvas.drawOval(
+      rect,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1
+        ..color = color.withValues(alpha: 0.28),
+    );
+    canvas.drawArc(
+      rect,
+      -math.pi / 2,
+      2 * math.pi * progress,
+      false,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2
+        ..strokeCap = StrokeCap.round
+        ..color = color,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_RingPainter old) =>
+      old.progress != progress || old.color != color;
 }
 
 class _GradientButton extends StatelessWidget {
