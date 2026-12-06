@@ -48,76 +48,22 @@ class ScriptInk extends StatelessWidget {
   }
 }
 
-/// "Make a wish" that writes itself each time [play] turns true.
-class HandwrittenTitle extends StatefulWidget {
+/// The finished lettering shown on the slide after the opening sequence.
+class HandwrittenTitle extends StatelessWidget {
   const HandwrittenTitle({
     super.key,
     required this.width,
     required this.colors,
-    this.play = true,
-    this.written = false,
   });
 
   final double width;
   final List<Color> colors;
 
-  /// Writes the title each time this turns true.
-  final bool play;
-
-  /// Starts fully written, instead of writing on first show.
-  final bool written;
-
-  @override
-  State<HandwrittenTitle> createState() => _HandwrittenTitleState();
-}
-
-class _HandwrittenTitleState extends State<HandwrittenTitle>
-    with SingleTickerProviderStateMixin {
-  late final _controller = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 2400),
-    value: widget.written ? 1 : 0,
-  );
-  late final _write = CurvedAnimation(
-    parent: _controller,
-    curve: Curves.easeInOutSine,
-  );
-  bool _started = false;
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (_started) return;
-    _started = true;
-    if (widget.play && !widget.written) _start();
-  }
-
-  @override
-  void didUpdateWidget(HandwrittenTitle oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.play && !oldWidget.play) _start();
-  }
-
-  void _start() {
-    if (MediaQuery.disableAnimationsOf(context)) {
-      _controller.value = 1;
-    } else {
-      _controller.forward(from: 0);
-    }
-  }
-
-  @override
-  void dispose() {
-    _write.dispose();
-    _controller.dispose();
-    super.dispose();
-  }
-
   @override
   Widget build(BuildContext context) {
     return SizedBox(
-      width: widget.width,
-      child: ScriptInk(write: _write, colors: widget.colors),
+      width: width,
+      child: ScriptInk(write: const AlwaysStoppedAnimation(1), colors: colors),
     );
   }
 }

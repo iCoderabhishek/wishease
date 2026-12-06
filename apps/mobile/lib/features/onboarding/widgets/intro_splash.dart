@@ -3,9 +3,9 @@ import 'package:material_ui/material_ui.dart';
 import '../../../app/theme.dart';
 import 'handwritten_title.dart';
 
-/// Timeline of the opening sequence, as fractions of [IntroSplash.duration].
+/// Timeline of the opening sequence, as fractions of [duration].
 abstract final class IntroTimeline {
-  static const duration = Duration(milliseconds: 4800);
+  static const duration = Duration(milliseconds: 2200);
 
   /// Warm glow rises out of the dark.
   static const glow = Interval(0, 0.16, curve: Curves.easeOut);

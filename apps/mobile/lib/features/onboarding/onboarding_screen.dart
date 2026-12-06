@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:hugeicons/hugeicons.dart';
@@ -14,6 +15,7 @@ import 'widgets/onboarding_illustrations.dart';
 
 /// Text colour on the dark slide: warm off-white, like the paper.
 const _cream = Color(0xFFF7EBDD);
+const _controlDuration = Duration(milliseconds: 160);
 
 /// Intro slides for first-time users. The last slide carries the sign-in
 /// buttons, so there's no extra "Get started" tap (mobile flow doc 2.1).
@@ -24,6 +26,7 @@ class OnboardingScreen extends StatefulWidget {
     required this.onContinueWithPhone,
     this.slides = onboardingSlides,
     this.playIntro = true,
+    this.onIntroShown,
   });
 
   final VoidCallback onContinueWithGoogle;
@@ -33,14 +36,18 @@ class OnboardingScreen extends StatefulWidget {
   /// Opens with "Make a wish" written full-screen before the first slide.
   final bool playIntro;
 
+  /// Called when the first onboarding frame has been shown.
+  final VoidCallback? onIntroShown;
+
   @override
   State<OnboardingScreen> createState() => _OnboardingScreenState();
 }
 
 class _OnboardingScreenState extends State<OnboardingScreen>
     with SingleTickerProviderStateMixin {
-  static const _pageDuration = Duration(milliseconds: 450);
+  static const _pageDuration = Duration(milliseconds: 240);
   static const _pageCurve = Curves.easeOutCubic;
+  static const _revealOffset = 24.0;
 
   final _controller = PageController();
   int _index = 0;
@@ -49,7 +56,9 @@ class _OnboardingScreenState extends State<OnboardingScreen>
     vsync: this,
     duration: IntroTimeline.duration,
   );
-  late bool _introDone = !widget.playIntro;
+  bool get _wantsIntro =>
+      widget.playIntro && widget.slides.first.scriptTitle != null;
+  late bool _introDone = !_wantsIntro;
 
   // Where the first slide's title sits, so the intro can land on it.
   final _stackKey = GlobalKey();
@@ -67,38 +76,36 @@ class _OnboardingScreenState extends State<OnboardingScreen>
         setState(() => _introDone = true);
       }
     });
+    WidgetsBinding.instance.addPostFrameCallback(_startIntro);
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _intro.stop();
+      _introDone = true;
+    }
     // Decode the photos now, so they don't pop in mid-swipe.
     for (final asset in [AppImages.paper, ...onboardingPhotos]) {
       precacheImage(AssetImage(asset), context);
     }
-    if (!_introDone && !_intro.isAnimating) {
-      if (MediaQuery.disableAnimationsOf(context)) {
-        _introDone = true;
-      } else {
-        _intro.forward();
-        WidgetsBinding.instance.addPostFrameCallback(_measureTitle);
-      }
-    }
   }
 
-  void _measureTitle(Duration _) {
-    if (!mounted || _introDone) return;
+  void _startIntro(Duration _) {
+    if (!mounted || !_wantsIntro) return;
+    widget.onIntroShown?.call();
+    if (_introDone) return;
+
     final title = _titleKey.currentContext?.findRenderObject() as RenderBox?;
     final stack = _stackKey.currentContext?.findRenderObject() as RenderBox?;
-    if (title == null || stack == null || !title.hasSize) {
-      WidgetsBinding.instance.addPostFrameCallback(_measureTitle);
-      return;
+    if (title != null && title.hasSize && stack != null) {
+      _titleRect = MatrixUtils.transformRect(
+        title.getTransformTo(stack),
+        Offset.zero & title.size,
+      ).shift(const Offset(0, -_revealOffset));
     }
-    final rect = MatrixUtils.transformRect(
-      title.getTransformTo(stack),
-      Offset.zero & title.size,
-    );
-    if (rect != _titleRect) setState(() => _titleRect = rect);
+    _intro.forward();
   }
 
   void _skipIntro() {
@@ -115,6 +122,10 @@ class _OnboardingScreenState extends State<OnboardingScreen>
   }
 
   void _goTo(int index) {
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _controller.jumpToPage(index);
+      return;
+    }
     _controller.animateToPage(
       index,
       duration: _pageDuration,
@@ -127,16 +138,6 @@ class _OnboardingScreenState extends State<OnboardingScreen>
       ? _controller.page ?? _index.toDouble()
       : _index.toDouble();
 
-  /// 1 on a dark slide, 0 on a light one, in between while swiping.
-  double _darkness() {
-    final page = _page();
-    final lower = page.floor().clamp(0, _lastIndex);
-    final upper = page.ceil().clamp(0, _lastIndex);
-    final a = widget.slides[lower].isDark ? 1.0 : 0.0;
-    final b = widget.slides[upper].isDark ? 1.0 : 0.0;
-    return a + (b - a) * (page - lower).clamp(0.0, 1.0);
-  }
-
   @override
   Widget build(BuildContext context) {
     return PopScope(
@@ -148,8 +149,31 @@ class _OnboardingScreenState extends State<OnboardingScreen>
       child: Scaffold(
         body: AnimatedBuilder(
           animation: Listenable.merge([_controller, _intro]),
-          builder: (context, _) {
-            final dark = _darkness();
+          child: PageView.builder(
+            controller: _controller,
+            physics: const _OnboardingScrollPhysics(),
+            dragStartBehavior: DragStartBehavior.down,
+            itemCount: widget.slides.length,
+            onPageChanged: (i) => setState(() => _index = i),
+            itemBuilder: (context, i) => _SlidePage(
+              slide: widget.slides[i],
+              titleKey: i == 0 ? _titleKey : null,
+              titleVisible: _introDone,
+            ),
+          ),
+          builder: (context, pages) {
+            final page = _page().clamp(0.0, _lastIndex.toDouble());
+            final left = widget.slides[page.floor()];
+            final right = widget.slides[page.ceil()];
+            final blend = page - page.floor();
+            final a = left.isDark ? 1.0 : 0.0;
+            final b = right.isDark ? 1.0 : 0.0;
+            final dark = a + (b - a) * blend;
+            final paperTint = Color.lerp(
+              left.paperTint,
+              right.paperTint,
+              blend,
+            );
             final t = _introDone ? 1.0 : _intro.value;
             final curtain = IntroTimeline.curtain.transform(t);
             final reveal = IntroTimeline.reveal.transform(t);
@@ -162,6 +186,8 @@ class _OnboardingScreenState extends State<OnboardingScreen>
                 key: _stackKey,
                 children: [
                   const Positioned.fill(child: PaperBackground()),
+                  if (paperTint != null)
+                    Positioned.fill(child: ColoredBox(color: paperTint)),
                   Positioned.fill(
                     child: Opacity(
                       opacity: dark,
@@ -177,7 +203,7 @@ class _OnboardingScreenState extends State<OnboardingScreen>
                       _HeroBackdrop(
                         asset: slide.backdrop!,
                         // How far this slide is from the centre, -1 to 1.
-                        offset: (i - _page()).clamp(-1.0, 1.0),
+                        offset: (i - page).clamp(-1.0, 1.0),
                         // Settles in from a closer crop as the intro lifts.
                         zoom: 1 + 0.14 * (1 - curtain),
                       ),
@@ -185,30 +211,15 @@ class _OnboardingScreenState extends State<OnboardingScreen>
                     child: Opacity(
                       opacity: reveal,
                       child: Transform.translate(
-                        offset: Offset(0, 24 * (1 - reveal)),
+                        offset: Offset(0, _revealOffset * (1 - reveal)),
                         child: Column(
                           children: [
                             _TopBar(
                               foreground: fg,
                               showSkip: !_isLast,
-                              onSkip: () => _goTo(_lastIndex),
+                              onSkip: () => _controller.jumpToPage(_lastIndex),
                             ),
-                            Expanded(
-                              child: PageView.builder(
-                                controller: _controller,
-                                itemCount: widget.slides.length,
-                                onPageChanged: (i) =>
-                                    setState(() => _index = i),
-                                itemBuilder: (context, i) => _SlidePage(
-                                  slide: widget.slides[i],
-                                  active: i == _index,
-                                  titleKey: i == 0 ? _titleKey : null,
-                                  // The intro has just written it.
-                                  titleWritten: widget.playIntro,
-                                  titleVisible: _introDone,
-                                ),
-                              ),
-                            ),
+                            Expanded(child: pages!),
                             _BottomControls(
                               count: widget.slides.length,
                               index: _index,
@@ -240,6 +251,26 @@ class _OnboardingScreenState extends State<OnboardingScreen>
   }
 }
 
+class _OnboardingScrollPhysics extends ScrollPhysics {
+  const _OnboardingScrollPhysics({super.parent});
+
+  static final _snapSpring = SpringDescription.withDampingRatio(
+    mass: 0.5,
+    stiffness: 150,
+    ratio: 1,
+  );
+
+  @override
+  _OnboardingScrollPhysics applyTo(ScrollPhysics? ancestor) =>
+      _OnboardingScrollPhysics(parent: buildParent(ancestor));
+
+  @override
+  SpringDescription get spring => _snapSpring;
+
+  @override
+  double get minFlingVelocity => math.min(super.minFlingVelocity, 65);
+}
+
 class _TopBar extends StatelessWidget {
   const _TopBar({
     required this.foreground,
@@ -261,7 +292,7 @@ class _TopBar extends StatelessWidget {
           alignment: Alignment.centerRight,
           child: AnimatedOpacity(
             opacity: showSkip ? 1 : 0,
-            duration: const Duration(milliseconds: 200),
+            duration: _controlDuration,
             child: IgnorePointer(
               ignoring: !showSkip,
               child: TextButton(
@@ -290,22 +321,14 @@ class _TopBar extends StatelessWidget {
 class _SlidePage extends StatelessWidget {
   const _SlidePage({
     required this.slide,
-    required this.active,
     this.titleKey,
-    this.titleWritten = false,
     this.titleVisible = true,
   });
 
   final OnboardingSlide slide;
 
-  /// Whether this is the slide on screen. The handwriting plays when it is.
-  final bool active;
-
   /// Lets the intro find the handwritten title, to land on it.
   final Key? titleKey;
-
-  /// Shows the handwritten title already written the first time.
-  final bool titleWritten;
 
   /// Hides the handwritten title while the intro is carrying it in.
   final bool titleVisible;
@@ -313,7 +336,12 @@ class _SlidePage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final titleColor = slide.isDark ? _cream : AppColors.ink;
-    final bodyColor = slide.isDark ? const Color(0xC7F7EBDD) : AppColors.muted;
+    final hasTintedPaper = slide.paperTint != null;
+    final bodyColor = slide.isDark
+        ? const Color(0xC7F7EBDD)
+        : hasTintedPaper
+        ? const Color(0xFF605047)
+        : AppColors.muted;
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 28),
@@ -321,6 +349,7 @@ class _SlidePage extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Expanded(
+            flex: hasTintedPaper ? 3 : 1,
             child: Semantics(
               image: true,
               label: slide.illustrationLabel,
@@ -346,6 +375,7 @@ class _SlidePage extends StatelessWidget {
           ),
           // Scrolls instead of overflowing at very large font sizes.
           Flexible(
+            flex: hasTintedPaper ? 2 : 1,
             child: SingleChildScrollView(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -361,8 +391,6 @@ class _SlidePage extends StatelessWidget {
                           child: HandwrittenTitle(
                             key: titleKey,
                             width: 286,
-                            play: active,
-                            written: titleWritten,
                             colors: slide.isDark
                                 ? goldInk
                                 : const [AppColors.ribbon],
@@ -620,42 +648,37 @@ class _BottomControls extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.fromLTRB(28, 12, 28, 20),
       child: AnimatedSize(
-        duration: const Duration(milliseconds: 300),
+        duration: _controlDuration,
         curve: Curves.easeOutCubic,
         alignment: Alignment.bottomCenter,
-        child: AnimatedSwitcher(
-          duration: const Duration(milliseconds: 250),
-          child: _isLast
-              ? Column(
-                  key: const ValueKey('sign-in'),
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    dots,
-                    const SizedBox(height: 20),
-                    _GoogleButton(onPressed: onContinueWithGoogle),
-                    const SizedBox(height: 12),
-                    _GradientButton(
-                      label: 'Continue with phone',
-                      icon: HugeIcons.strokeRoundedSmartPhone01,
-                      onPressed: onContinueWithPhone,
-                    ),
-                    const SizedBox(height: 14),
-                    const _LegalLinks(),
-                  ],
-                )
-              : Row(
-                  key: const ValueKey('next'),
-                  children: [
-                    dots,
-                    const Spacer(),
-                    _NextButton(
-                      darkness: darkness,
-                      progress: (index + 1) / count,
-                      onPressed: onNext,
-                    ),
-                  ],
-                ),
-        ),
+        child: _isLast
+            ? Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  dots,
+                  const SizedBox(height: 20),
+                  _GoogleButton(onPressed: onContinueWithGoogle),
+                  const SizedBox(height: 12),
+                  _GradientButton(
+                    label: 'Continue with phone',
+                    icon: HugeIcons.strokeRoundedSmartPhone01,
+                    onPressed: onContinueWithPhone,
+                  ),
+                  const SizedBox(height: 14),
+                  const _LegalLinks(),
+                ],
+              )
+            : Row(
+                children: [
+                  dots,
+                  const Spacer(),
+                  _NextButton(
+                    darkness: darkness,
+                    progress: (index + 1) / count,
+                    onPressed: onNext,
+                  ),
+                ],
+              ),
       ),
     );
   }
@@ -689,7 +712,7 @@ class _PageDots extends StatelessWidget {
           children: [
             for (var i = 0; i < count; i++)
               AnimatedContainer(
-                duration: const Duration(milliseconds: 300),
+                duration: _controlDuration,
                 curve: Curves.easeOutCubic,
                 margin: const EdgeInsets.only(right: 6),
                 width: i == index ? 26 : 8,
@@ -757,7 +780,9 @@ class _NextButtonState extends State<_NextButton> {
             children: [
               TweenAnimationBuilder<double>(
                 tween: Tween(end: widget.progress),
-                duration: const Duration(milliseconds: 600),
+                duration: MediaQuery.disableAnimationsOf(context)
+                    ? Duration.zero
+                    : const Duration(milliseconds: 240),
                 curve: Curves.easeOutCubic,
                 builder: (context, value, _) => CustomPaint(
                   size: const Size.square(64),

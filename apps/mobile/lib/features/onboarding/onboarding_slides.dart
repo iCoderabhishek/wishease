@@ -9,6 +9,7 @@ class OnboardingSlide {
     required this.body,
     required this.illustrationLabel,
     this.illustration,
+    this.paperTint,
     this.backdrop,
     this.scriptTitle,
     this.footnote,
@@ -26,6 +27,9 @@ class OnboardingSlide {
 
   /// Art drawn above the text.
   final Widget? illustration;
+
+  /// A translucent wash over the paper background.
+  final Color? paperTint;
 
   /// Full-bleed photo behind the top of the screen, instead of an
   /// [illustration].
@@ -49,23 +53,26 @@ const onboardingSlides = <OnboardingSlide>[
     illustrationLabel: 'A gift wrapped in kraft paper and a red silk ribbon',
   ),
   OnboardingSlide(
-    title: 'Share it on WhatsApp',
-    body: "Send your list to family and friends. It opens in their browser, so they don't need the app.",
+    title: 'Share on WhatsApp',
+    body: 'Send your list to friends and family. They can open it without the app.',
+    paperTint: Color(0x605F7998),
     illustration: ShareIllustration(),
-    illustrationLabel: 'A wishlist link shared in a WhatsApp family group',
+    illustrationLabel:
+        'An envelope holding a note from Riya with her birthday wishlist',
   ),
   OnboardingSlide(
     title: 'No more duplicate gifts',
-    body: "Givers mark what they're buying, so nobody buys the same thing twice. You won't see who picked what.",
+    body: 'Friends can claim a gift. You won’t see who picked it.',
+    paperTint: Color(0x4DDD9D9B),
     illustration: NoDuplicatesIllustration(),
-    illustrationLabel:
-        'Two wishlist items. One says someone is buying it, hidden from you.',
+    illustrationLabel: 'A wrapped gift with a tag stamped Claimed',
   ),
   OnboardingSlide(
-    title: 'Know when prices drop',
-    body: "We'll tell you when something you saved gets cheaper, so you buy at the right time.",
+    title: 'Catch price drops',
+    body: 'Get an alert when something you saved gets cheaper.',
+    paperTint: Color(0x599EAF89),
     illustration: PriceDropIllustration(),
     illustrationLabel:
-        'A price drop alert. Earphones went from 1,299 to 999 rupees.',
+        'A price tag with 1,299 rupees crossed out and replaced by 999 rupees',
   ),
 ];

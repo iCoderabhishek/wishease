@@ -13,6 +13,7 @@ class AppRouter {
   AppRouter(this._onboarding);
 
   final OnboardingStorage _onboarding;
+  bool _introShownThisLaunch = false;
 
   /// First-time users see the intro slides. Everyone else goes straight in.
   String get initialRoute =>
@@ -38,6 +39,8 @@ class AppRouter {
     }
 
     return OnboardingScreen(
+      playIntro: !_introShownThisLaunch,
+      onIntroShown: () => _introShownThisLaunch = true,
       onContinueWithGoogle: finish,
       onContinueWithPhone: finish,
     );
